@@ -16,6 +16,12 @@ import {
   X,
 } from "lucide-react";
 import { apiJson } from "../utils/api";
+import {
+  applyStandardPreviewTheme,
+  getDocumentLayoutNamespace,
+  getStandardPreviewData,
+  readStandardPreviewValue,
+} from "../document-templates/standardPreview";
 
 type DocumentTemplateUploadKind = "preview" | "file";
 
@@ -116,6 +122,9 @@ type PackFormState = {
   isDefault: boolean;
   status: PackStatus;
   sortOrder: string;
+  includeDefaultLayouts?: boolean;
+  verificationUrl?: string;
+  savedVerificationUrl?: string;
 };
 
 type ItemFormState = {
@@ -153,6 +162,7 @@ const emptyPackForm: PackFormState = {
   isDefault: false,
   status: "ACTIVE",
   sortOrder: "0",
+  includeDefaultLayouts: false,
 };
 
 const emptyItemForm = (documentType: DocumentType = "SALE_INVOICE"): ItemFormState => ({
@@ -518,7 +528,9 @@ const TEMPLATE_PREVIEW_DATA: Record<string, unknown> = {
   observationTwo: "Warehouse throughput improved week over week.",
 };
 
-const fillTemplatePreviewContent = (content: string) => {
+const fillTemplatePreviewContent = (content: string, documentType: DocumentType) => {
+  const namespace = getDocumentLayoutNamespace(content);
+  const previewData = namespace ? getStandardPreviewData(documentType, TEMPLATE_PREVIEW_DATA, namespace) : TEMPLATE_PREVIEW_DATA;
   const readPath = (path: string, scope: Record<string, unknown>) =>
     path.split(".").reduce<unknown>((current, key) => {
       if (!current || typeof current !== "object") return undefined;
@@ -543,12 +555,12 @@ const fillTemplatePreviewContent = (content: string) => {
     /\{\{\s*(@index|[a-zA-Z0-9_.]+)\s*\}\}/g,
     (_match, path: string) => {
       if (path === "@index") return itemIndex == null ? "" : String(itemIndex);
-      const value = readPath(path, scope);
-      return value == null ? "Sample" : escapeHtml(value);
+      const value = namespace ? readStandardPreviewValue(path, (key) => readPath(key, scope), namespace) : readPath(path, scope);
+      return value == null ? (namespace ? "" : "Sample") : escapeHtml(value);
     },
   );
 
-  const companyInfo = TEMPLATE_PREVIEW_DATA.companyInfo as Record<string, unknown>;
+  const companyInfo = previewData.companyInfo as Record<string, unknown>;
   const logoSource = String(companyInfo.logo || "").trim();
   const logoMarkup = /^(?:https?:\/\/|data:image\/[a-z0-9.+-]+(?:;[^,]*)?,|\/(?!\/))/i.test(logoSource)
     ? `<img src="${escapeHtml(logoSource)}" alt="${escapeHtml(companyInfo.name || "Business logo")}" style="display:block;width:auto;height:auto;max-width:128px;max-height:72px;object-fit:contain;margin:0 auto;" />`
@@ -563,7 +575,7 @@ const fillTemplatePreviewContent = (content: string) => {
   const templateContent = content.replace(/\{\{\s*companyInfo\.initials\s*\}\}/gi, TEMPLATE_LOGO_MARKER);
   const contentWithConditionals = templateContent.replace(
     /\{\{#if\s+([a-zA-Z0-9_.]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
-    (_match, path: string, markup: string) => readPath(path, TEMPLATE_PREVIEW_DATA)
+    (_match, path: string, markup: string) => readPath(path, previewData)
       ? markup
       : "",
   );
@@ -576,12 +588,12 @@ const fillTemplatePreviewContent = (content: string) => {
     },
   );
 
-  const interpolatedMarkup = interpolate(withEachMarkers, TEMPLATE_PREVIEW_DATA);
+  const interpolatedMarkup = interpolate(withEachMarkers, previewData);
   const expandedMarkup = interpolatedMarkup.replace(
     /\u0000DOCUMENT_TEMPLATE_EACH_(\d+)\u0000/g,
     (_marker, blockIndex: string) => {
       const block = eachBlocks[Number(blockIndex)];
-      const rows = block ? readPath(block.path, TEMPLATE_PREVIEW_DATA) : null;
+      const rows = block ? readPath(block.path, previewData) : null;
       if (!block || !Array.isArray(rows)) return "";
       return rows.map((row: unknown, index: number) => {
         const rowData = row && typeof row === "object"
@@ -589,7 +601,7 @@ const fillTemplatePreviewContent = (content: string) => {
           : { value: row };
         return interpolate(
           block.rowMarkup,
-          { ...TEMPLATE_PREVIEW_DATA, ...rowData, item: row, this: row, lineNumber: index + 1 },
+          { ...previewData, ...rowData, item: row, this: row, lineNumber: index + 1 },
           index,
         );
       }).join("");
@@ -600,10 +612,12 @@ const fillTemplatePreviewContent = (content: string) => {
 
 const getTemplatePreviewDocument = (
   content: string,
+  documentType: DocumentType,
   matchClassicFallback = false,
   stripCurrencyCode = true,
 ) => {
-  const interpolated = fillTemplatePreviewContent(content);
+  const interpolated = fillTemplatePreviewContent(content, documentType);
+  if (getDocumentLayoutNamespace(content)) return applyStandardPreviewTheme(interpolated);
   const filled = matchClassicFallback && stripCurrencyCode
     ? interpolated.replace(/\bPKR\s+(?=\d)/g, "")
     : interpolated;
@@ -714,6 +728,13 @@ export default function DocumentTemplates() {
   };
 
   const openEditPack = (pack: DocumentTemplatePack) => {
+    const hasDocumentLayouts = pack.items?.some((item) =>
+      item.sourceType === "INLINE" && getDocumentLayoutNamespace(item.content ?? ""),
+    );
+    const verificationUrl = hasDocumentLayouts && typeof pack.metadata?.verificationUrl === "string"
+      ? pack.metadata.verificationUrl
+      : undefined;
+    if (verificationUrl !== undefined) setError("");
     setPackForm({
       id: pack.id,
       code: pack.code,
@@ -723,6 +744,8 @@ export default function DocumentTemplates() {
       isDefault: pack.isDefault,
       status: pack.status,
       sortOrder: String(pack.sortOrder ?? 0),
+      verificationUrl,
+      savedVerificationUrl: verificationUrl,
     });
     setShowPackModal(true);
   };
@@ -740,6 +763,10 @@ export default function DocumentTemplates() {
     setSuccess("");
 
     try {
+      const includeDefaultLayouts = !packForm.id && packForm.includeDefaultLayouts;
+      const verificationUrl = packForm.id
+        ? (packForm.verificationUrl !== packForm.savedVerificationUrl ? packForm.verificationUrl?.trim() : undefined)
+        : (includeDefaultLayouts ? packForm.verificationUrl?.trim() || undefined : undefined);
       const payload = {
         code: packForm.code.trim(),
         name: packForm.name.trim(),
@@ -748,6 +775,8 @@ export default function DocumentTemplates() {
         isDefault: packForm.isDefault,
         status: packForm.status,
         sortOrder: Number(packForm.sortOrder) || 0,
+        includeDefaultLayouts: includeDefaultLayouts || undefined,
+        verificationUrl,
       };
 
       const endpoint = packForm.id
@@ -1183,6 +1212,7 @@ export default function DocumentTemplates() {
           <PackModal
             form={packForm}
             saving={packSaving}
+            error={error}
             onClose={closePackModal}
             onChange={setPackForm}
             onSave={() => void savePack()}
@@ -1405,6 +1435,7 @@ export default function DocumentTemplates() {
         <PackModal
           form={packForm}
           saving={packSaving}
+          error={error}
           onClose={closePackModal}
           onChange={setPackForm}
           onSave={() => void savePack()}
@@ -1507,12 +1538,14 @@ function S3UploadField({
 function PackModal({
   form,
   saving,
+  error,
   onClose,
   onChange,
   onSave,
 }: {
   form: PackFormState;
   saving: boolean;
+  error: string;
   onClose: () => void;
   onChange: (next: PackFormState) => void;
   onSave: () => void;
@@ -1528,6 +1561,9 @@ function PackModal({
         </div>
 
         <div className="space-y-4 px-6 py-5">
+          {error && (form.includeDefaultLayouts || form.verificationUrl !== undefined)
+            ? <p role="alert" className="text-sm text-red-700">{error}</p>
+            : null}
           <div>
             <label className="mb-1.5 block text-sm font-medium text-gray-700">Name</label>
             <input
@@ -1542,7 +1578,7 @@ function PackModal({
                 });
               }}
               className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Classic Green"
+              placeholder="Pack name"
             />
           </div>
 
@@ -1553,7 +1589,7 @@ function PackModal({
               value={form.code}
               onChange={(e) => onChange({ ...form, code: slugifyCode(e.target.value) })}
               className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="classic-green"
+              placeholder="pack-code"
             />
           </div>
 
@@ -1566,6 +1602,33 @@ function PackModal({
               className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+
+          {!form.id ? (
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={form.includeDefaultLayouts ?? false}
+                onChange={(e) => onChange({ ...form, includeDefaultLayouts: e.target.checked })}
+                className="size-4 rounded"
+              />
+              Include all document layouts
+            </label>
+          ) : null}
+
+          {(form.id ? form.verificationUrl !== undefined : form.includeDefaultLayouts) ? (
+            <div>
+              <label htmlFor="pack-verification-url" className="mb-1.5 block text-sm font-medium text-gray-700">Verification URL</label>
+              <input
+                id="pack-verification-url"
+                type="url"
+                maxLength={512}
+                value={form.verificationUrl ?? ""}
+                placeholder="https://google.com/"
+                onChange={(e) => onChange({ ...form, verificationUrl: e.target.value })}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          ) : null}
 
           <S3UploadField
             label="Preview Image"
@@ -1900,6 +1963,8 @@ function TemplatePreviewFrame({ item }: { item: DocumentTemplateItem }) {
   const matchClassicFallback = /^Classic\b/i.test(item.name ?? "");
   const stripCurrencyCode = item.documentType !== "ACCOUNTS_LIST";
   const isLandscape = !isFile && /@page\s*\{[^}]*size\s*:\s*A4\s+landscape/i.test(item.content ?? "");
+  const hasDocumentLayout = !isFile && Boolean(getDocumentLayoutNamespace(item.content ?? ""));
+  const isHalfPage = hasDocumentLayout && /@page\s*\{[^}]*size\s*:\s*A5\s+landscape/i.test(item.content ?? "");
 
   if (!hasPreview) {
     return (
@@ -1915,11 +1980,11 @@ function TemplatePreviewFrame({ item }: { item: DocumentTemplateItem }) {
         title={`${documentTypeLabel(item.documentType)} template preview`}
         src={isFile ? item.fileUrl ?? undefined : undefined}
         srcDoc={!isFile
-          ? getTemplatePreviewDocument(item.content ?? "", matchClassicFallback, stripCurrencyCode)
+          ? getTemplatePreviewDocument(item.content ?? "", item.documentType, matchClassicFallback, stripCurrencyCode)
           : undefined}
-        sandbox=""
+        sandbox={hasDocumentLayout ? "allow-popups allow-popups-to-escape-sandbox" : ""}
         referrerPolicy="no-referrer"
-        className={`${isLandscape ? "h-[794px] w-[1123px]" : "h-[1123px] w-[794px]"} flex-none rounded-lg border border-gray-200 bg-white shadow-xl`}
+        className={`${isLandscape ? "h-[794px] w-[1123px]" : isHalfPage ? "h-[560px] w-[794px]" : "h-[1123px] w-[794px]"} flex-none rounded-lg border border-gray-200 bg-white shadow-xl`}
       />
     </div>
   );
