@@ -58,6 +58,7 @@ type DocumentType =
   | "SALE_INVOICE"
   | "PURCHASE_INVOICE"
   | "SALE_ORDER"
+  | "DELIVERY_NOTE"
   | "PURCHASE_ORDER"
   | "WAREHOUSE_SLIP"
   | "GRN"
@@ -142,6 +143,7 @@ const DOCUMENT_TYPES: { value: DocumentType; label: string }[] = [
   { value: "SALE_INVOICE", label: "Sale Invoice" },
   { value: "PURCHASE_INVOICE", label: "Purchase Invoice" },
   { value: "SALE_ORDER", label: "Sale Order" },
+  { value: "DELIVERY_NOTE", label: "Delivery Note" },
   { value: "PURCHASE_ORDER", label: "Purchase Order" },
   { value: "WAREHOUSE_SLIP", label: "Warehouse Slip" },
   { value: "GRN", label: "GRN" },
@@ -355,6 +357,24 @@ const TEMPLATE_PREVIEW_DATA: Record<string, unknown> = {
     items: PREVIEW_ITEMS,
   },
   saleOrder: { items: PREVIEW_ITEMS },
+  deliveryNote: {
+    deliveryNoteNumber: "DN-2026-018",
+    deliveryNoteDate: "30 Oct 2026",
+    status: "Approved",
+    customer: { name: "North Star Traders", address: "Lahore, Pakistan", phone: "0300-0000002" },
+    saleOrder: { orderNumber: "SO-2026-018" },
+    notes: "",
+    deliveryCost: "750",
+    totalTaxAmount: "2,500",
+    totalDiscountAmount: "1,250",
+    totalAmount: "48,500",
+    total: "48,500",
+    items: PREVIEW_ITEMS.map((item) => ({
+      ...item,
+      orderedQuantity: item.quantity,
+      deliveredQuantity: item.quantity,
+    })),
+  },
   purchaseOrder: {
     orderNumber: "PO-2026-018",
     orderDate: "30 Oct 2026",

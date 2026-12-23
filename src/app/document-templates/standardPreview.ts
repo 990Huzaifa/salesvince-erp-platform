@@ -39,7 +39,7 @@ const exampleItems = [
 ] as const;
 
 export function getStandardPreviewData(type: string, base: Record<string, unknown>, namespace: string) {
-  const sale = type === "SALE_INVOICE" || type === "SALE_ORDER";
+  const sale = type === "SALE_INVOICE" || type === "SALE_ORDER" || type === "DELIVERY_NOTE";
   const companyInfo = {
     name: "Sample Trading Co.", address: "Shop 12, Station Road, Hyderabad", mobile: "0300-0000000",
     supportPhone: "0300-0000001", currency: "PKR", initials: "ST", preparedBy: "Admin",
@@ -81,6 +81,15 @@ export function getStandardPreviewData(type: string, base: Record<string, unknow
     companyInfo,
     invoice: { ...transaction, invoiceNumber: sale ? "SI-2026-018" : "PI-2026-018" },
     order: { ...transaction, orderNumber: "SO-2026-018" },
+    deliveryNote: {
+      ...transaction,
+      deliveryNoteNumber: "DN-2026-018",
+      deliveryNoteDate: "02 May 2026",
+      status: "Approved",
+      customer: party,
+      saleOrder: { orderNumber: "SO-2026-018" },
+      items: items.map((item) => ({ ...item, orderedQuantity: item.quantity, deliveredQuantity: item.quantity })),
+    },
     purchaseOrder: { ...transaction, vendor: party, orderNumber: "PO-2026-018" },
     [`${namespace}Totals`]: { subtotal, itemCount: `${items.length} items`, quantity: `${quantities.format(totalQty)} pcs` },
     ledger: { account: { name: "Trade Receivables", code: "1-1201" } },
